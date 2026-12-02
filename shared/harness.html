@@ -1,0 +1,60 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+const q = new URLSearchParams(location.search);
+const W = +(q.get('w')||1080), H = +(q.get('h')||1350);
+const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+renderer.setPixelRatio(1); renderer.setSize(W,H);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, W/H, 0.05, 2000);
+const pmrem = new THREE.PMREMGenerator(renderer);
+// shared lighting rig: 'moon' (cold blue key + rim) or 'fire' (warm orange key from below) or 'studio'
+const rig = new THREE.Group(); scene.add(rig);
+function setRig(mode){
+  rig.clear();
+  const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = env;
+  if(mode==='studio'){ scene.background=new THREE.Color(0x1a1d22); scene.environmentIntensity=0.6;
+    const k=new THREE.DirectionalLight(0xffffff,2.6); k.position.set(4,6,5); k.castShadow=true; k.shadow.mapSize.set(2048,2048);
+    Object.assign(k.shadow.camera,{left:-12,right:12,top:12,bottom:-12,far:60}); rig.add(k);
+    rig.add(new THREE.HemisphereLight(0xbfd4ff,0x222018,0.6));
+    const r=new THREE.DirectionalLight(0x9fc0ff,1.6); r.position.set(-5,3,-6); rig.add(r);
+  } else if(mode==='moon'){ scene.background=new THREE.Color(0x0a1420); scene.environmentIntensity=0.25;
+    scene.fog=new THREE.FogExp2(0x0c1a26,0.012);
+    const k=new THREE.DirectionalLight(0x9cc8ff,2.2); k.position.set(-6,8,-4); k.castShadow=true; k.shadow.mapSize.set(2048,2048);
+    Object.assign(k.shadow.camera,{left:-15,right:15,top:15,bottom:-15,far:80}); rig.add(k);
+    rig.add(new THREE.HemisphereLight(0x5a7c99,0x0a0c10,0.5));
+    const f=new THREE.DirectionalLight(0x6f9fd0,0.5); f.position.set(4,2,6); rig.add(f);
+  } else { scene.background=new THREE.Color(0x1a0904); scene.environmentIntensity=0.25;
+    scene.fog=new THREE.FogExp2(0x2a1206,0.01);
+    const k=new THREE.PointLight(0xff7a2a,120,40,1.6); k.position.set(2,1.5,5); k.castShadow=true; rig.add(k);
+    const m=new THREE.DirectionalLight(0x7fa6d6,0.9); m.position.set(-6,8,-5); rig.add(m);
+    rig.add(new THREE.HemisphereLight(0x553322,0x080404,0.5));
+  }
+}
+const ground = new THREE.Mesh(new THREE.CircleGeometry(40,64), new THREE.MeshStandardMaterial({color:0x15171a,roughness:0.95}));
+ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
+const name = q.get('model');
+const mod = await import(`/models/${name}.js?v=${Date.now()}`);
+const model = await mod.build(THREE, {renderer});   // returns {object, height, update(t, action), actions:[...], frame:{target:[x,y,z], dist}}
+scene.add(model.object);
+model.object.traverse(o=>{ if(o.isMesh){ o.castShadow=true; o.receiveShadow=true; }});
+ground.visible = q.get('ground')!=='0';
+window.render = (t, yawDeg, mode, action, pitchDeg=8, distMul=1) => {
+  setRig(mode||'studio');
+  if(model.update) model.update(t, action||'idle');
+  const f = model.frame||{target:[0,model.height/2,0], dist:model.height*2.4};
+  const y=yawDeg*Math.PI/180, p=pitchDeg*Math.PI/180, d=f.dist*distMul;
+  camera.position.set(f.target[0]+d*Math.sin(y)*Math.cos(p), f.target[1]+d*Math.sin(p), f.target[2]+d*Math.cos(y)*Math.cos(p));
+  camera.lookAt(...f.target); renderer.render(scene,camera); return true;
+};
+window.ready = true;
+</script></body></html>

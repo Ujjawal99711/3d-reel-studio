@@ -1,0 +1,8 @@
+{
+  "name": "3d-reel-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Claude skill + toolkit for realistic 3D animated videos rendered headless with Three.js",
+  "dependencies": { "three": "0.170.0", "playwright": "^1.48.0" }
+}

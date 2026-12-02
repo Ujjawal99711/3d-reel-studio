@@ -1,0 +1,126 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+const q=new URLSearchParams(location.search); const W=+(q.get('w')||1080), H=+(q.get('h')||1920);
+const R=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true}); R.setPixelRatio(1); R.setSize(W,H);
+R.shadowMap.enabled=true; R.shadowMap.type=THREE.PCFSoftShadowMap; R.toneMapping=THREE.ACESFilmicToneMapping; R.toneMappingExposure=1.15; R.outputColorSpace=THREE.SRGBColorSpace;
+document.body.appendChild(R.domElement);
+const S=new THREE.Scene(); const cam=new THREE.PerspectiveCamera(35,W/H,0.1,3000);
+S.environment=new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(),0.04).texture; S.environmentIntensity=0.22;
+const BG_M=new THREE.Color(0x07111b), BG_F=new THREE.Color(0x170804); S.background=BG_M.clone(); S.fog=new THREE.FogExp2(0x0b1824,0.0045);
+const FOG_M=new THREE.Color(0x0b1824), FOG_F=new THREE.Color(0x24100a);
+// lights
+const moon=new THREE.DirectionalLight(0xa6ccff,3.0); moon.castShadow=true; moon.shadow.mapSize.set(2048,2048); moon.shadow.bias=-0.0004;
+S.add(moon,moon.target); const hemi=new THREE.HemisphereLight(0x5f84a6,0x0a0c10,0.75); S.add(hemi);
+const flash=new THREE.DirectionalLight(0xdfe8ff,0); flash.position.set(-30,120,40); S.add(flash);
+const fireL=new THREE.PointLight(0xff7a2a,0,90,1.4); fireL.castShadow=true; fireL.shadow.mapSize.set(1024,1024); S.add(fireL);
+const fireL2=new THREE.PointLight(0xff5a18,0,60,1.6); S.add(fireL2);
+const bust=v=>`?v=${Date.now()}`;
+const castle=await (await import('/models/castle.js'+bust())).build(THREE,{renderer:R});
+const knight=await (await import('/models/knight.js'+bust())).build(THREE,{renderer:R});
+const dragon=await (await import('/models/dragon.js'+bust())).build(THREE,{renderer:R});
+for(const m of [castle,knight,dragon]){ S.add(m.object); }
+knight.object.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+dragon.object.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+const P=castle.parts.plateauY, K=new THREE.Vector3(...castle.parts.knightSpotPos);
+knight.object.position.copy(K);
+// ---- fire particles (deterministic)
+function glowTex(){const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');const r=g.createRadialGradient(64,64,0,64,64,64);
+ r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(0.25,'rgba(255,255,255,0.8)');r.addColorStop(0.6,'rgba(255,255,255,0.25)');r.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=r;g.fillRect(0,0,128,128);
+ // wispy noise
+ const id=g.getImageData(0,0,128,128);let s=7;const rnd=()=>((s=(s*16807)%2147483647)/2147483647);for(let i=0;i<id.data.length;i+=4){id.data[i+3]*=0.75+0.25*rnd();}g.putImageData(id,0,0);
+ const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;}
+const FT=glowTex(); const N=520; const parts=[]; let sd=12345; const rn=()=>((sd=(sd*16807)%2147483647)/2147483647);
+const fireG=new THREE.Group(); S.add(fireG);
+for(let i=0;i<N;i++){const sm=i%5===0; const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:FT,transparent:true,depthWrite:false,blending:sm?THREE.NormalBlending:THREE.AdditiveBlending,fog:false}));
+ sp.visible=false; fireG.add(sp); parts.push({sp,sm,ph:rn(),a:rn()*Math.PI*2,r:rn(),v:0.8+0.4*rn(),rot:rn()*6});}
+const cHot=new THREE.Color(1,0.8,0.45), cMid=new THREE.Color(1,0.5,0.12), cOut=new THREE.Color(0.7,0.15,0.03), cSm=new THREE.Color(0.08,0.06,0.05);
+const M=new THREE.Vector3(), T=new THREE.Vector3(), D=new THREE.Vector3(), U=new THREE.Vector3(), V=new THREE.Vector3(), tmp=new THREE.Vector3();
+function fire(t,t0,t1,from,to){ // t global
+ const on=t>=t0 && t<t1+0.8; fireG.visible=on; if(!on){fireL.intensity=0;fireL2.intensity=0;return 0;}
+ D.subVectors(to,from); const dist=D.length(); D.normalize(); U.set(0,1,0).cross(D).normalize(); V.crossVectors(D,U);
+ const L=0.75; let n=0;
+ for(const p of parts){ const age=(((t-t0)/L+p.ph)%1); const born=t-age*L; const alive=born>=t0 && born<=t1; p.sp.visible=alive; if(!alive) continue; n++;
+  const k=age, reach=Math.min(1,k*1.25*p.v); const along=reach*dist; const hit=Math.max(0,k*1.25*p.v-1);
+  const spread=0.15+1.2*k+3.5*hit; const wob=Math.sin(t*9+p.a*5)*0.3*k;
+  tmp.copy(from).addScaledVector(D,along).addScaledVector(U,Math.cos(p.a)*spread*p.r+wob).addScaledVector(V,Math.sin(p.a)*spread*p.r*0.8+ (p.sm?k*4:k*1.2));
+  p.sp.position.copy(tmp); const s=(0.6+4.2*k+4*hit)*(p.sm?1.8:1); p.sp.scale.setScalar(s); p.sp.material.rotation=p.rot+k*2;
+  if(p.sm){p.sp.material.color.copy(cSm); p.sp.material.opacity=0.12*Math.sin(Math.PI*k)*(k>0.35?1:0);} else {
+   const c=p.sp.material.color; if(k<0.25) c.copy(cHot).lerp(cMid,k/0.25); else c.copy(cMid).lerp(cOut,(k-0.25)/0.75);
+   p.sp.material.opacity=Math.min(1,1.6*(1-k))*0.2; }
+ }
+ const env=Math.min(1,(t-t0)/0.25)*Math.min(1,Math.max(0,(t1+0.5-t)/0.5));
+ fireL.position.copy(from).addScaledVector(D,dist*0.6); fireL.intensity=1500*env*(0.85+0.15*Math.sin(t*31));
+ fireL2.position.copy(to).addScaledVector(D,-2).add(new THREE.Vector3(0,1,0)); fireL2.intensity=600*env*(0.8+0.2*Math.sin(t*23+1));
+ return env;}
+// ---- helpers
+const ss=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x);};
+const lerp3=(a,b,k)=>[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k];
+const k3=(x,y,z)=>[K.x+x,K.y+y,K.z+z];
+const HC=castle.parts.heroCamera;
+const DH=[0,P+4.5,K.z+20]; // dragon hover point
+// shots: [start,end, camFrom, camTo, lookFrom, lookTo, fov]
+const SHOTS=[
+ {s:0,e:3.2, c0:HC.position, c1:lerp3(HC.position,HC.target,0.12), l0:HC.target, l1:[0,22,0], fov:35, moon:true},
+ {s:3.2,e:5.8, c0:k3(2.4,1.0,3.8), c1:k3(1.8,1.0,3.0), l0:k3(0,1.3,0), l1:k3(0,1.5,0), fov:34, moon:true},
+ {s:5.8,e:8.9, c0:k3(-0.7,1.8,-2.6), c1:k3(-0.6,1.75,-2.1), l0:k3(0.9,3.6,18), l1:k3(0.9,3.0,18), fov:46},
+ {s:8.9,e:12.2, c0:[4,27,54], c1:[2,23.5,50], l0:[0,10,29], l1:[0,10.5,28], fov:52},
+ {s:12.2,e:15.5, c0:lerp3(HC.position,HC.target,-0.05), c1:lerp3(HC.position,HC.target,0.08), l0:[0,20,0], l1:[0,21,0], fov:35, moon:true},
+];
+const DUR=15.5;
+const Fs=9.4, Fe=11.9; // fire window
+window.DUR=DUR;
+window.renderAt=(t)=>{
+ const sh=SHOTS.find(s=>t>=s.s&&t<s.e)||SHOTS[SHOTS.length-1]; const u=(t-sh.s)/(sh.e-sh.s); const ue=ss(0,1,u);
+ cam.fov=sh.fov; cam.updateProjectionMatrix(); cam.position.set(...lerp3(sh.c0,sh.c1,ue));
+ // subtle handheld
+ cam.position.x+=0.04*Math.sin(t*1.3)*(sh.s>3?1:8); cam.position.y+=0.03*Math.sin(t*1.7+1)*(sh.s>3?1:8);
+ const look=lerp3(sh.l0,sh.l1,ue); cam.lookAt(...look);
+ castle.parts.aimMoon(cam.position.toArray(),look,{left:sh.s===3.2?-6:2.4,up:sh.s===3.2?6:-1.2,diameterDeg:sh.s===3.2?10:6.5});
+ castle.parts.sky.visible=!!sh.moon;
+ // heat
+ const heat=ss(Fs-0.3,Fs+0.5,t);
+ S.background.copy(BG_M).lerp(BG_F,heat*0.8); S.fog.color.copy(FOG_M).lerp(FOG_F,heat);
+ moon.intensity=3.0*(1-0.55*heat); hemi.intensity=0.75*(1-0.4*heat);
+ // lightning
+ const lt=[0.35,0.55,6.0]; let fl=0; for(const x of lt){const d=t-x; if(d>=0&&d<0.25) fl=Math.max(fl,Math.exp(-d*18)*(1+0.5*Math.sin(d*90)));}
+ flash.intensity=6*fl; S.background.offsetHSL(0,0,0.12*fl);
+ // shadow frustum: around knight for close shots, wide for castle shots
+ const wide=(sh.s===0||sh.s===12.2);
+ const sc=moon.shadow.camera; const ext=wide?70:28; sc.left=-ext;sc.right=ext;sc.top=ext;sc.bottom=-ext;sc.far=400;sc.updateProjectionMatrix();
+ const ctr=wide?new THREE.Vector3(0,20,0):K.clone().add(new THREE.Vector3(0,0,10));
+ moon.target.position.copy(ctr); moon.position.copy(ctr).add(new THREE.Vector3(-60,120,-80));
+ // castle
+ castle.parts.fires.userData.level=ss(10.4,12.5,t);
+ castle.update(t, t>10.4?'burning':'idle');
+ // knight
+ let ka='idle', kt=t; if(t>=3.2&&t<5.8){ka='look_up';kt=t-3.2;} else if(t>=5.8&&t<8.4){ka='look_up';kt=2.6+ (t-5.8);} else if(t>=8.4&&t<12.6){ka='brace';kt=t-8.4;} else if(t>=12.6){ka='draw';kt=t-12.6;}
+ knight.update(kt,ka); knight.object.visible=!wide || t>12.2;
+ // dragon
+ const dob=dragon.object; let da='fly', dt=t;
+ if(t<3.2){ const u=t/3.2; dob.position.set(-75+150*u, 30+4*Math.sin(u*3), 30); dob.rotation.set(0,Math.PI/2,-0.1); dob.scale.setScalar(1); }
+ else if(t<5.8){ dob.position.set(-30+8*(t-3.2), P+28, K.z+40); dob.rotation.set(0,Math.PI*0.75,0); dob.visible=false; }
+ if(t>=3.2&&t<5.8){ dob.visible=t>4.4; dob.position.set(-22+9*(t-4.4), P+19-2*(t-4.4), K.z+34); dob.rotation.set(0,Math.PI*0.62,0.08); da='fly'; dt=t; }
+ else if(t>=5.8&&t<Fs-0.6){ dob.visible=true; const u=ss(5.8,7.0,t); dob.position.set(DH[0]+6*(1-u),DH[1]+9*(1-u),DH[2]+4*(1-u)); dob.rotation.set(0,Math.PI+0.25*(1-u),0);
+   if(t<7.2){da='hover';dt=t;} else {da='roar';dt=t-7.2;} }
+ else if(t>=Fs-0.6&&t<12.2){ dob.visible=true; dob.position.set(...DH); dob.rotation.set(0,Math.PI,0); da='breathe_fire'; dt=t-(Fs-0.6); }
+ else if(t>=12.2){ dob.visible=true; const u=(t-12.2)/3.3; dob.position.set(55-120*u, 34+8*u, 40); dob.rotation.set(0,-Math.PI/2,0.12); da='fly'; dt=t; }
+ if(t<3.2) dob.visible=true;
+ dragon.update(dt,da); dob.updateMatrixWorld(true); knight.object.updateMatrixWorld(true);
+ // fire from mouth to shield
+ dragon.parts.mouth.getWorldPosition(M); knight.parts.shield.getWorldPosition(T);
+ fire(t,Fs,Fe,M,T);
+ R.render(S,cam);
+ // fade
+ return true;
+};
+window.topv=()=>{castle.update(0,'idle');knight.object.visible=false;dragon.object.visible=false;fireG.visible=false;castle.parts.sky.visible=false;S.fog.density=0;
+const oc=new THREE.OrthographicCamera(-60,60,60,-60,1,500);oc.position.set(0,300,15);oc.up.set(0,0,-1);oc.lookAt(0,0,15);
+const g=new THREE.GridHelper(120,24,0xff0000,0x884444);g.position.set(0,P+0.5,15);S.add(g);
+const mk=new THREE.Mesh(new THREE.SphereGeometry(1.2),new THREE.MeshBasicMaterial({color:0x00ff00}));mk.position.copy(K);S.add(mk);
+hemi.intensity=3;R.render(S,oc);return [P,K.toArray()];};
+window.ready=true;
+</script></body></html>
